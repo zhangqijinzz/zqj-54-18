@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { PracticeRecord, WeakPoint, TimeLimit } from '@/data/types'
 import { questions } from '@/data/questions'
+import { calculateStats, calculateTodayPracticeCount, invalidateStatsCache } from '@/lib/stats'
 
 interface AppState {
   practiceRecords: PracticeRecord[]
@@ -20,8 +21,6 @@ interface AppState {
   getTodayPracticeCount: () => number
 }
 
-const getToday = () => new Date().toISOString().split('T')[0]
-
 export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
@@ -29,9 +28,12 @@ export const useStore = create<AppState>()(
       weakPoints: [],
 
       addPracticeRecord: (record) =>
-        set((state) => ({
-          practiceRecords: [record, ...state.practiceRecords],
-        })),
+        set((state) => {
+          invalidateStatsCache()
+          return {
+            practiceRecords: [record, ...state.practiceRecords],
+          }
+        }),
 
       addWeakPoint: (questionId) =>
         set((state) => {
@@ -60,7 +62,10 @@ export const useStore = create<AppState>()(
           ),
         })),
 
-      clearRecords: () => set({ practiceRecords: [], weakPoints: [] }),
+      clearRecords: () => {
+        invalidateStatsCache()
+        set({ practiceRecords: [], weakPoints: [] })
+      },
 
       getWeakPointsList: () => {
         const state = get()
@@ -71,57 +76,12 @@ export const useStore = create<AppState>()(
 
       getStats: () => {
         const state = get()
-        const records = state.practiceRecords
-        const totalPractices = records.length
-
-        const categoryStats: Record<string, { count: number; stuckCount: number }> = {}
-        records.forEach((r) => {
-          const q = questions.find((q) => q.id === r.questionId)
-          if (q) {
-            if (!categoryStats[q.category]) {
-              categoryStats[q.category] = { count: 0, stuckCount: 0 }
-            }
-            categoryStats[q.category].count++
-            if (r.stuckCount > 0) {
-              categoryStats[q.category].stuckCount++
-            }
-          }
-        })
-
-        const formattedCategoryStats: Record<string, { count: number; stuckRate: number }> = {}
-        Object.entries(categoryStats).forEach(([cat, data]) => {
-          formattedCategoryStats[cat] = {
-            count: data.count,
-            stuckRate: data.count > 0 ? Math.round((data.stuckCount / data.count) * 100) : 0,
-          }
-        })
-
-        const uniqueDays = new Set(records.map((r) => r.completedAt.split('T')[0]))
-        const sortedDays = Array.from(uniqueDays).sort().reverse()
-        let streakDays = 0
-        const today = getToday()
-        let checkDate = new Date(today)
-
-        for (let i = 0; i < 365; i++) {
-          const dateStr = checkDate.toISOString().split('T')[0]
-          if (uniqueDays.has(dateStr)) {
-            streakDays++
-            checkDate.setDate(checkDate.getDate() - 1)
-          } else if (i === 0) {
-            checkDate.setDate(checkDate.getDate() - 1)
-            continue
-          } else {
-            break
-          }
-        }
-
-        return { totalPractices, categoryStats: formattedCategoryStats, streakDays }
+        return calculateStats(state.practiceRecords)
       },
 
       getTodayPracticeCount: () => {
         const state = get()
-        const today = getToday()
-        return state.practiceRecords.filter((r) => r.completedAt.startsWith(today)).length
+        return calculateTodayPracticeCount(state.practiceRecords)
       },
     }),
     {
